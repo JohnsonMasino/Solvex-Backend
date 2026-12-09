@@ -5,9 +5,9 @@ from .models import EligibleEmail, PurchasedEmail
 
 @admin.register(EligibleEmail)
 class EligibleEmailAdmin(admin.ModelAdmin):
-    list_display = ("email", "is_active", "note", "created_at", "updated_at")
+    list_display = ("email", "signal_label", "amount", "is_active", "note", "created_at", "updated_at")
     list_editable = ("is_active",)          # toggle straight from the list page
-    list_filter = ("is_active", "created_at")
+    list_filter = ("is_active", "signal", "created_at")
     search_fields = ("email", "note")
     ordering = ("-created_at",)
     readonly_fields = ("created_at", "updated_at")
@@ -15,9 +15,22 @@ class EligibleEmailAdmin(admin.ModelAdmin):
     actions = ["activate_selected", "deactivate_selected"]
 
     fieldsets = (
-        (None, {"fields": ("email", "is_active", "note")}),
+        ("Who", {"fields": ("email", "is_active")}),
+        (
+            "Signal shown to this user",
+            {
+                "fields": ("signal", "amount"),
+                "description": "The user will see ONLY this signal on the Trading Signal page, "
+                               "at exactly this USD amount.",
+            },
+        ),
+        ("Internal", {"fields": ("note",)}),
         ("Timestamps", {"fields": ("created_at", "updated_at")}),
     )
+
+    @admin.display(description="Signal", ordering="signal")
+    def signal_label(self, obj):
+        return obj.signal_name
 
     @admin.action(description="Mark selected emails as ACTIVE (eligible)")
     def activate_selected(self, request, queryset):

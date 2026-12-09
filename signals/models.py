@@ -1,17 +1,33 @@
+from decimal import Decimal
+
+from django.core.validators import MinValueValidator
 from django.db import models
+
+from .catalog import SIGNAL_BY_ID, SIGNAL_CHOICES
 
 
 class EligibleEmail(models.Model):
     """
-    One row = one email address allowed to activate a trading signal.
+    One row = one email address allowed to buy ONE specific trading signal at ONE specific price.
 
     Fully managed from the admin console (add / edit / pause / delete).
-    A user is eligible when their account email matches an ACTIVE row here.
+    A user is eligible when their account email matches an ACTIVE row here. The row also decides
+    which signal that user sees and the USD amount shown for it.
     """
 
     email = models.EmailField(
         unique=True,
         help_text="Must match the email the user registered with. Stored in lowercase.",
+    )
+    signal = models.PositiveSmallIntegerField(
+        choices=SIGNAL_CHOICES,
+        help_text="The ONE signal this user will see on the Trading Signal page.",
+    )
+    amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.01"))],
+        help_text="Price in USD that this user will be asked to pay for the signal.",
     )
     note = models.CharField(
         max_length=255,
@@ -31,7 +47,20 @@ class EligibleEmail(models.Model):
         verbose_name_plural = "Eligible emails"
 
     def __str__(self):
-        return self.email
+        return f"{self.email} - {self.signal_name} (${self.amount})"
+
+    # ---- catalog helpers (read-only, derived from the signal id) ----
+    @property
+    def signal_name(self):
+        return SIGNAL_BY_ID.get(self.signal, {}).get("name", "Unknown signal")
+
+    @property
+    def signal_description(self):
+        return SIGNAL_BY_ID.get(self.signal, {}).get("description", "")
+
+    @property
+    def signal_tier(self):
+        return SIGNAL_BY_ID.get(self.signal, {}).get("tier", "")
 
     @staticmethod
     def normalize(value):

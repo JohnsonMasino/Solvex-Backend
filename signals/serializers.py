@@ -3,9 +3,31 @@ from rest_framework import serializers
 from .models import PurchasedEmail
 
 
+class EligibleSignalSerializer(serializers.Serializer):
+    """The single signal (and price) the admin assigned to the logged-in user."""
+
+    id = serializers.IntegerField(
+        source="signal", help_text="Signal id, 1 to 10. Same ids the frontend used before."
+    )
+    name = serializers.CharField(source="signal_name", help_text="e.g. `Volatility Expansion`.")
+    description = serializers.CharField(source="signal_description")
+    tier = serializers.CharField(
+        source="signal_tier",
+        help_text="Bronze, Silver, Gold, Platinum, Sapphire, Emerald, Ruby, Amethyst, Diamond or "
+                  "Royal Diamond. Map it to your colour/icon.",
+    )
+    price = serializers.FloatField(
+        source="amount", help_text="USD amount set by the admin for THIS user. A JSON number, e.g. 1500.0."
+    )
+
+
 class EligibilityDataSerializer(serializers.Serializer):
     eligible = serializers.BooleanField(help_text="true = open the page, false = show `message` and go to dashboard.")
     message = serializers.CharField(help_text="User-facing text. Safe to show in a toast / modal as-is.")
+    signal = EligibleSignalSerializer(
+        allow_null=True,
+        help_text="The signal to display. `null` when `eligible` is false.",
+    )
 
 
 class EligibilityEnvelopeSerializer(serializers.Serializer):
