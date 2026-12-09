@@ -5,10 +5,11 @@ from rest_framework.views import APIView
 from . import docs
 from .serializers import (
     EligibilityEnvelopeSerializer,
+    EligibleSignalSerializer,
     PurchasedEmailSerializer,
     PurchasesEnvelopeSerializer,
 )
-from .services import get_purchased_emails, has_purchased, is_email_eligible
+from .services import get_eligibility, get_purchased_emails, has_purchased
 
 ELIGIBLE_MESSAGE = "You are eligible to activate a trading signal."
 NOT_ELIGIBLE_MESSAGE = "You are not eligible for a trading signal at this time."
@@ -19,7 +20,7 @@ class SignalEligibilityView(APIView):
 
     @extend_schema(
         tags=["Signals"],
-        summary="Check if the logged-in user can activate a trading signal",
+        summary="Check if the logged-in user can buy a trading signal, and which one",
         description=docs.ELIGIBILITY_GUIDE,
         responses={
             200: OpenApiResponse(
@@ -34,7 +35,8 @@ class SignalEligibilityView(APIView):
         },
     )
     def get(self, request):
-        eligible = is_email_eligible(request.user.email)
+        row = get_eligibility(request.user.email)
+        eligible = row is not None
         response = Response(
             {
                 "success": True,
@@ -42,6 +44,7 @@ class SignalEligibilityView(APIView):
                 "data": {
                     "eligible": eligible,
                     "message": ELIGIBLE_MESSAGE if eligible else NOT_ELIGIBLE_MESSAGE,
+                    "signal": EligibleSignalSerializer(row).data if eligible else None,
                 },
             }
         )
