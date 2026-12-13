@@ -16,7 +16,7 @@ from core.exceptions import BusinessError
 from . import services
 from .models import (
     Deposit, DepositAddressSettings, DepositStatus, Wallet, WalletTransaction,
-    Withdrawal, WithdrawalStatus,
+    Withdrawal, WithdrawalBlock, WithdrawalStatus,
 )
 
 
@@ -164,6 +164,49 @@ class DepositAddressSettingsAdmin(admin.ModelAdmin):
     def save_model(self, request, obj, form, change):
         obj.updated_by = request.user
         super().save_model(request, obj, form, change)
+
+
+# --------------------------------------------------------------------------- #
+# Blocked withdrawals
+# --------------------------------------------------------------------------- #
+@admin.register(WithdrawalBlock)
+class WithdrawalBlockAdmin(admin.ModelAdmin):
+    fieldsets = (
+        ("Block withdrawals for a user", {
+            "description": (
+                "While an email is listed here, that user can't submit or confirm a withdrawal and is "
+                "asked to contact support. Delete the entry to lift the block."
+            ),
+            "fields": ("email", "reason"),
+        }),
+        ("History", {"fields": ("created_by", "created_at", "updated_at")}),
+    )
+    readonly_fields = ("created_by", "created_at", "updated_at")
+    list_display = ("email", "reason", "created_by", "created_at")
+    search_fields = ("email", "reason")
+    list_select_related = ("created_by",)
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.created_by = request.user
+        super().save_model(request, obj, form, change)
+
+        # Help the admin catch typos and requests that were submitted before the block.
+        if not get_user_model().objects.filter(email__iexact=obj.email).exists():
+            messages.warning(
+                request,
+                f"No user currently has the email {obj.email}. Check the spelling. The block will "
+                "apply if an account uses this email.",
+            )
+        pending = Withdrawal.objects.filter(
+            user__email__iexact=obj.email, status=WithdrawalStatus.PENDING
+        ).count()
+        if pending:
+            messages.warning(
+                request,
+                f"This user already has {pending} pending withdrawal(s). The block does not change them; "
+                "review them under Withdrawals.",
+            )
 
 
 # --------------------------------------------------------------------------- #
