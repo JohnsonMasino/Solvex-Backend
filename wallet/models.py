@@ -166,6 +166,51 @@ class DepositAddressSettings(UUIDModel, TimeStampedModel):
 
 
 # --------------------------------------------------------------------------- #
+# Blocked withdrawals (managed in the admin console)
+# --------------------------------------------------------------------------- #
+class WithdrawalBlock(UUIDModel, TimeStampedModel):
+    """A user (identified by email) who cannot submit withdrawals and is told to contact support.
+
+    Deleting the row lifts the block immediately.
+    """
+
+    email = models.EmailField(
+        "User email", unique=True,
+        error_messages={"unique": "Withdrawals are already blocked for this email."},
+    )
+    reason = models.TextField(
+        blank=True, help_text="Internal note explaining the block. Never shown to the user."
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        ordering = ("-created_at",)
+        verbose_name = "Blocked withdrawal"
+        verbose_name_plural = "Blocked withdrawals"
+
+    def __str__(self):
+        return self.email
+
+    @staticmethod
+    def normalize_email(email) -> str:
+        return (email or "").strip().lower()
+
+    @classmethod
+    def is_blocked(cls, email) -> bool:
+        email = cls.normalize_email(email)
+        return bool(email) and cls.objects.filter(email__iexact=email).exists()
+
+    def clean(self):
+        self.email = self.normalize_email(self.email)
+
+    def save(self, *args, **kwargs):
+        self.email = self.normalize_email(self.email)
+        super().save(*args, **kwargs)
+
+
+# --------------------------------------------------------------------------- #
 # Wallet
 # --------------------------------------------------------------------------- #
 class Wallet(UUIDModel, TimeStampedModel):

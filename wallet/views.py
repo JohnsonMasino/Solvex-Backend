@@ -16,6 +16,7 @@ from . import docs, services
 from .models import (
     Deposit, DepositStatus, EntryType, WalletTransaction, Withdrawal, WithdrawalStatus,
 )
+from .permissions import WITHDRAWAL_BLOCKED_CODE, WITHDRAWAL_BLOCKED_MESSAGE, IsWithdrawalAllowed
 from .serializers import (
     ConfirmWithdrawalSerializer, DepositCreateSerializer, DepositFilterSerializer,
     DepositScreenshotSerializer, DepositSerializer, TransactionFilterSerializer,
@@ -29,6 +30,23 @@ PAGE_PARAMS = [
     OpenApiParameter("page", int, description="Page number (default 1)."),
     OpenApiParameter("page_size", int, description="Items per page (default 20, max 100)."),
 ]
+
+# API docs for the admin-managed withdrawal block.
+_BLOCKED_VARIANT = {"code": WITHDRAWAL_BLOCKED_CODE, "message": WITHDRAWAL_BLOCKED_MESSAGE}
+_BLOCKED_GUIDE = (
+    "\n\n**Blocked accounts:** `403 withdrawal_blocked` means withdrawals are on hold for this user. "
+    "Show the server `message` and link to support. Do not offer a retry."
+)
+WITHDRAWAL_BLOCKED = docs.wallet_error("Withdrawals are on hold for this account.", _BLOCKED_VARIANT)
+WITHDRAWAL_FORBIDDEN = docs.wallet_error(
+    "KYC is not approved, or withdrawals are on hold for this account.",
+    {
+        "code": "kyc_required",
+        "message": "Complete identity verification (KYC) and wait for approval before using this feature.",
+        "data": {"kyc_status": "pending"},
+    },
+    _BLOCKED_VARIANT,
+)
 
 
 def _paginated(view, request, queryset, serializer_class):
@@ -372,8 +390,8 @@ class DepositCancelView(APIView):
 class WithdrawalListCreateView(APIView):
     def get_permissions(self):
         if self.request.method == "POST":
-            # Withdrawals STILL require approved KYC.
-            return [IsAuthenticated(), IsKYCApproved()]
+            # Withdrawals STILL require approved KYC, and the account must not be blocked.
+            return [IsAuthenticated(), IsKYCApproved(), IsWithdrawalAllowed()]
         return [IsAuthenticated()]
 
     def get_throttles(self):
@@ -422,6 +440,7 @@ class WithdrawalListCreateView(APIView):
             "currently 1.5%) on top, and freezes everything on the withdrawal: `asset`, `usd_amount`, "
             "`fee_percent`, `fee_usd`, `total_usd`, `amount` and `rate`. The user needs `total_usd` available, and "
             "`total_usd` is what is removed from the balance when the withdrawal is completed."
+            + _BLOCKED_GUIDE
             + docs.WITHDRAWAL_FEE_GUIDE
         ),
         request=WithdrawalCreateSerializer,
@@ -449,7 +468,7 @@ class WithdrawalListCreateView(APIView):
                  "data": docs.BALANCES_WITH_TOTAL},
             ),
             401: docs.UNAUTH,
-            403: docs.KYC_REQUIRED,
+            403: WITHDRAWAL_FORBIDDEN,
             429: docs.THROTTLED,
             503: docs.wallet_error(
                 "The live rate of the payout asset could not be fetched from any provider.",
@@ -501,7 +520,8 @@ class WithdrawalDetailView(APIView):
 
 
 class WithdrawalConfirmView(APIView):
-    permission_classes = [IsAuthenticated]
+    # IsWithdrawalAllowed also stops requests started before the user was blocked.
+    permission_classes = [IsAuthenticated, IsWithdrawalAllowed]
     throttle_classes = [WithdrawalThrottle]
 
     @extend_schema(
@@ -511,6 +531,7 @@ class WithdrawalConfirmView(APIView):
             "processing. The response includes the updated `balances`: `pending_withdrawal_balance` increases and "
             "`available_balance` decreases by `total_usd`, while `balance` is unchanged until an admin completes "
             "the withdrawal. If it later fails, the full `total_usd` (fee included) is released."
+            + _BLOCKED_GUIDE
         ),
         request=ConfirmWithdrawalSerializer, parameters=[ID_PARAM],
         examples=[OpenApiExample("Valid request", value=docs.CONFIRM_REQUEST, request_only=True)],
@@ -537,7 +558,7 @@ class WithdrawalConfirmView(APIView):
                  "message": "Part of your balance is in active trades or pending withdrawals and can't be withdrawn.",
                  "data": docs.BALANCES_WITH_TOTAL},
             ),
-            401: docs.UNAUTH, 404: docs.NOT_FOUND,
+            401: docs.UNAUTH, 403: WITHDRAWAL_BLOCKED, 404: docs.NOT_FOUND,
             409: docs.wallet_error(
                 "Not awaiting confirmation.",
                 {"code": "conflict", "message": "This withdrawal is no longer awaiting confirmation.",
@@ -556,7 +577,7 @@ class WithdrawalConfirmView(APIView):
 
 
 class WithdrawalResendOTPView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsWithdrawalAllowed]
     throttle_classes = [WithdrawalThrottle]
 
     @extend_schema(
@@ -564,6 +585,7 @@ class WithdrawalResendOTPView(APIView):
         description=(
             "Issues a new code (the old one stops working) subject to a cooldown and a per-request resend limit. "
             "The rate, fee and amounts frozen on the withdrawal do not change."
+            + _BLOCKED_GUIDE
         ),
         request=None, parameters=[ID_PARAM],
         responses={
@@ -575,7 +597,7 @@ class WithdrawalResendOTPView(APIView):
                 "Request expired.",
                 {"code": "withdrawal_expired", "message": "This withdrawal request has expired. Please start a new one."},
             ),
-            401: docs.UNAUTH, 404: docs.NOT_FOUND,
+            401: docs.UNAUTH, 403: WITHDRAWAL_BLOCKED, 404: docs.NOT_FOUND,
             409: docs.wallet_error(
                 "Not awaiting confirmation.",
                 {"code": "conflict", "message": "This withdrawal is no longer awaiting confirmation.",
